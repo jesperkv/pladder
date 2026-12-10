@@ -1,0 +1,7 @@
+Pladder.app/
+*.iconset/
+.venv/
+__pycache__/
+engine/models/
+lab/
+.DS_Store
