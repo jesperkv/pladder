@@ -15,6 +15,7 @@ Binds to 127.0.0.1 only. Single-threaded: MLX state is bound to the thread that 
 import json
 import os
 import re
+import unicodedata
 import sys
 import threading
 import time
@@ -255,12 +256,36 @@ def looks_like_prompt_echo(text, prompt):
     return "ordliste" in text.lower() or (len(text) > 20 and text.strip(" .") in prompt)
 
 
+def _is_prose(line):
+    """A line someone wrote, not UI: mostly letters, no box drawing, arrows or symbols."""
+    chars = [c for c in line if not c.isspace()]
+    if not chars:
+        return True
+    if any(unicodedata.category(c) in ("So", "Sm", "Co") or "\u2190" <= c <= "\u2BFF" for c in chars):
+        return False
+    letters = sum(c.isalpha() for c in chars)
+    return letters / len(chars) >= 0.7
+
+
+def prose_context(context):
+    """The prose right before the cursor, or "" when the field is a terminal, code or UI chrome.
+    Whisper continues its prompt, and a prompt of box drawing and shell output makes it write
+    nothing at all (measured: a full sentence came back as "Shopify nder")."""
+    kept = []
+    for line in reversed(context[-600:].splitlines()):
+        if not _is_prose(line):
+            break
+        kept.append(line.strip())
+    return " ".join(reversed([k for k in kept if k]))
+
+
 def build_prompt(words, context):
     """Word list first, then the text right before the cursor (closest to the speech, so Whisper
     continues it: same names, same casing, mid-sentence stays mid-sentence)."""
     parts = []
     if words:
         parts.append("Ordliste: " + ", ".join(words) + ".")
+    context = prose_context(context or "")
     if context:
         tail = context[-220:]
         if len(context) > 220 and " " in tail:
@@ -299,6 +324,14 @@ def transcribe(pcm: np.ndarray, engine: str, task="transcribe", context="", comm
             model = whisper()
         if len(audio) <= 30 * SR:
             raw, lang = whisper_run(model, audio, prompt, budget, task)
+            # Safety net: if the text before the cursor still derailed Whisper (far fewer words
+            # than the speech holds), run once more with the word list alone and keep the fuller one.
+            plain = build_prompt(words, "") if task == "transcribe" else prompt
+            if prompt != plain and len(raw.split()) < 0.8 * speech_seconds(audio):
+                raw2, lang2 = whisper_run(model, audio, plain, budget, task)
+                if len(raw2.split()) > len(raw.split()):
+                    log(f"context derailed Whisper ({raw!r}); used the word list only")
+                    raw, lang = raw2, lang2
         else:  # longer than one Whisper window: the library's segment loop
             import mlx_whisper
             r = mlx_whisper.transcribe(audio, path_or_hf_repo=WHISPER_REPO if task == "transcribe" else TRANSLATE_REPO,
