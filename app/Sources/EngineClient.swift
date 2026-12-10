@@ -63,18 +63,35 @@ final class EngineClient {
         return (resp as? HTTPURLResponse)?.statusCode == 200
     }
 
-    struct Result: Decodable { let text: String; let ms: Int? }
+    struct Result: Decodable { let text: String; let ms: Int?; let command: String? }
+    struct Health: Decodable { let ok: Bool; let translate: Bool? }
 
-    func transcribe(_ pcm: Data, engine: Engine) async throws -> String {
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(Self.port)/transcribe?engine=\(engine.rawValue)")!)
+    /// Whether the translation model is installed (asked once the engine is up).
+    private(set) var canTranslate = false
+
+    func refreshCapabilities() async {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(Self.port)/health")!)
+        req.timeoutInterval = 2
+        if let (d, _) = try? await URLSession.shared.data(for: req), let h = try? JSONDecoder().decode(Health.self, from: d) {
+            canTranslate = h.translate ?? false
+        }
+    }
+
+    func transcribe(_ pcm: Data, engine: Engine, task: String = "transcribe", context: String = "", commands: Bool = false) async throws -> Result {
+        var c = URLComponents(string: "http://127.0.0.1:\(Self.port)/transcribe")!
+        c.queryItems = [URLQueryItem(name: "engine", value: engine.rawValue), URLQueryItem(name: "task", value: task),
+                        URLQueryItem(name: "commands", value: commands ? "1" : "0")]
+        var req = URLRequest(url: c.url!)
         req.httpMethod = "POST"
         req.httpBody = pcm
+        // Text before the cursor, for Whisper's prompt. Header, not URL: never ends up in a URL log.
+        if !context.isEmpty { req.setValue(Data(context.suffix(600).utf8).base64EncodedString(), forHTTPHeaderField: "X-Pladder-Context") }
         req.timeoutInterval = 60
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             let msg = String(data: data, encoding: .utf8) ?? "?"
             throw NSError(domain: "Pladder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Motor-fejl: \(msg)"])
         }
-        return try JSONDecoder().decode(Result.self, from: data).text
+        return try JSONDecoder().decode(Result.self, from: data)
     }
 }

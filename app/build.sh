@@ -8,6 +8,8 @@ mkdir -p "$BIN" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp MenuBarIcon.png MenuBarIcon@2x.png "$APP/Contents/Resources/"
+python3 Localization/check.py >/dev/null || { python3 Localization/check.py || true; echo "error: missing translations"; exit 1; }
+mkdir -p "$APP/Contents/Resources/Localization" && cp Localization/*.json "$APP/Contents/Resources/Localization/"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos26.0 Sources/*.swift -o "$BIN/Pladder"
 # A stable local signing identity keeps macOS permissions (microphone, accessibility) across rebuilds;
 # ad-hoc signing changes identity on every build and macOS would ask again.

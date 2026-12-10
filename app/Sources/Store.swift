@@ -60,17 +60,17 @@ struct DictionaryFile: Codable {
 enum Engine: String, CaseIterable, Identifiable {
     case precise, fast
     var id: String { rawValue }
-    var title: String { self == .precise ? "Præcis" : "Hurtig" }
+    var title: String { self == .precise ? L("Præcis") : L("Hurtig") }
     var detail: String {
-        self == .precise ? "Whisper turbo · dansk + engelsk · ca. 1,5 sek." : "Svale · dansk · ca. 0,2 sek. · færre tegn"
+        self == .precise ? L("Whisper turbo · dansk + engelsk · ca. 1 sek.") : L("Svale · dansk · ca. 0,2 sek. · færre tegn")
     }
 }
 
 enum HotkeyChoice: String, CaseIterable, Identifiable {
     case rightOption, fn
     var id: String { rawValue }
-    var title: String { self == .rightOption ? "Højre ⌥" : "Fn 🌐" }
-    var hint: String { self == .rightOption ? "højre ⌥" : "Fn" }
+    var title: String { self == .rightOption ? L("Højre ⌥") : "Fn 🌐" }
+    var hint: String { self == .rightOption ? L("højre ⌥") : "Fn" }
 }
 
 final class Store: ObservableObject {
@@ -83,6 +83,10 @@ final class Store: ObservableObject {
     @AppStorage("engine") var engineRaw = Engine.precise.rawValue
     @AppStorage("hotkey") var hotkeyRaw = HotkeyChoice.rightOption.rawValue
     @AppStorage("sounds") var sounds = true
+    @AppStorage("useContext") var useContext = true      // read the text before the cursor
+    @AppStorage("learn") var learn = true                // learn words from your corrections
+    @AppStorage("voiceCommands") var voiceCommands = true
+    @AppStorage("uiLanguage") var uiLanguageRaw = UILanguage.system.rawValue
 
     var engine: Engine { Engine(rawValue: engineRaw) ?? .precise }
     var hotkey: HotkeyChoice { HotkeyChoice(rawValue: hotkeyRaw) ?? .rightOption }

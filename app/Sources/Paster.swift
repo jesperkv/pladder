@@ -13,9 +13,33 @@ enum Paster {
     }
 
     /// Returns false without Accessibility access (nothing is typed, nothing is copied).
+    /// Line breaks are typed as Shift+Return: a new line in chat apps instead of "send".
     @discardableResult
     static func insert(_ text: String) -> Bool {
         guard trusted, !text.isEmpty else { return false }
+        let lines = text.components(separatedBy: "\n")
+        for (i, line) in lines.enumerated() {
+            if i > 0 { key(36, flags: .maskShift) }
+            typeLine(line)
+        }
+        return true
+    }
+
+    /// One Backspace: deletes the current selection.
+    static func deleteBackward() { key(51, flags: []) }
+
+    private static func key(_ code: CGKeyCode, flags: CGEventFlags) {
+        let src = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
+            e.flags = flags
+            e.post(tap: .cghidEventTap)
+        }
+        usleep(4_000)
+    }
+
+    private static func typeLine(_ text: String) {
+        guard !text.isEmpty else { return }
         let src = CGEventSource(stateID: .privateState)  // our own state: a held key elsewhere can't leak in
         let units = Array(text.utf16)
         var i = 0
@@ -34,6 +58,5 @@ enum Paster {
             i = end
             usleep(2_000)  // let slower apps (Electron, terminals) keep up
         }
-        return true
     }
 }

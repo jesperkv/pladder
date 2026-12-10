@@ -14,6 +14,8 @@ final class Recorder {
     private(set) var running = false
     private var startedAt = Date()
     var onLevel: ((Float) -> Void)?
+    /// Every new piece of 16 kHz audio, in order, on the recorder's queue (for live chunking).
+    var onPCM: ((Data) -> Void)?
 
     func start() throws {
         try q.sync {
@@ -71,7 +73,7 @@ final class Recorder {
         }
         if ob.frameLength > 0 {
             let d = Data(bytes: ob.int16ChannelData![0], count: Int(ob.frameLength) * 2)
-            q.async { if self.running { self.pcm.append(d) } }
+            q.async { if self.running { self.pcm.append(d); self.onPCM?(d) } }
         }
     }
 }

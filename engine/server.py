@@ -1,11 +1,15 @@
 """Pladder speech engine: a local HTTP server that keeps the models warm.
 
-POST /transcribe?engine=precise|fast   body: 16 kHz mono int16 little-endian PCM
-  -> {"text", "raw", "language", "ms"}
-GET  /health -> {"ok": true, "engines": [...]}
+POST /transcribe?engine=precise|fast&task=transcribe|translate&commands=0|1
+     header X-Pladder-Context: base64 UTF-8 text just before the cursor (optional)
+     body: 16 kHz mono int16 little-endian PCM
+  -> {"text", "raw", "language", "ms", "command"}   command: null | "undo"
+GET  /health -> {"ok": true, "engines": [...], "translate": bool}
 
-precise = Whisper large-v3-turbo (MLX) with the personal word list as prompt
-fast    = svale-600M (Danish Parakeet, MLX), greedy, rule-based clean-up
+precise   = Whisper large-v3-turbo (MLX): one encoder pass, language picked between da/en,
+            prompt = personal word list + the text before your cursor
+fast      = svale-600M (Danish Parakeet, MLX), greedy, rule-based clean-up
+translate = Whisper large-v3 4-bit (turbo was never trained to translate): speak Danish, get English
 Binds to 127.0.0.1 only. Single-threaded: MLX state is bound to the thread that loaded it.
 """
 import json
@@ -25,6 +29,7 @@ PORT = int(os.environ.get("PLADDER_PORT", "47811"))
 SUPPORT = Path.home() / "Library/Application Support/Pladder"
 DICT_PATH = SUPPORT / "dictionary.json"
 WHISPER_REPO = "mlx-community/whisper-large-v3-turbo"
+TRANSLATE_REPO = "mlx-community/whisper-large-v3-4bit"
 SVALE_PATH = HERE / "models/svale-mlx"
 SR = 16000
 PAD = np.zeros(SR // 2, np.float32)  # trailing silence: stops the last word being clipped
@@ -32,7 +37,7 @@ FILLERS = re.compile(r"(?<![\wæøå])(øh+m*|øhm|hmm+|ehm*|uh+m*|um+)(?![\wæ�
 
 # A starting word list for people who mix Danish and English tech/work talk. Edit it in the app.
 DEFAULT_DICT = {
-    "words": ["deploy", "merge", "pull request", "PR", "feature", "roadmap", "draft", "meeting",
+    "words": ["Pladder", "deploy", "merge", "pull request", "PR", "feature", "roadmap", "draft", "meeting",
               "update", "tracking", "checkout", "webshop", "Slack", "GitHub", "Shopify"],
     "replacements": [],
 }
@@ -62,14 +67,69 @@ def load_dictionary():
     return _dict_cache["data"]
 
 
-def whisper():
-    if "whisper" not in _models:
-        import mlx_whisper
-        from mlx_whisper.transcribe import ModelHolder
+def _model_dir(repo):
+    """Local snapshot of an MLX Whisper repo. Newer conversions name the weights model.safetensors,
+    while mlx_whisper looks for weights.safetensors: bridge that with a symlinked folder."""
+    from huggingface_hub import snapshot_download
+    snap = Path(snapshot_download(repo))
+    if (snap / "weights.safetensors").exists() or (snap / "weights.npz").exists():
+        return str(snap)
+    bridge = SUPPORT / "models" / repo.replace("/", "--")
+    bridge.mkdir(parents=True, exist_ok=True)
+    for src, dst in (("config.json", "config.json"), ("model.safetensors", "weights.safetensors")):
+        link = bridge / dst
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to((snap / src).resolve())
+    return str(bridge)
+
+
+def _load_whisper(key, repo):
+    if key not in _models:
         import mlx.core as mx
-        ModelHolder.get_model(WHISPER_REPO, mx.float16)
-        _models["whisper"] = mlx_whisper
-    return _models["whisper"]
+        from mlx_whisper.load_models import load_model
+        _models[key] = load_model(_model_dir(repo), dtype=mx.float16)
+    return _models[key]
+
+
+def whisper():
+    return _load_whisper("whisper", WHISPER_REPO)
+
+
+def translate_available():
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(TRANSLATE_REPO, local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
+def whisper_run(model, audio, prompt, budget, task="transcribe"):
+    """One encoder pass, language chosen between Danish and English only, then a cheap decode
+    (re-decoded at higher temperature only if the first try looks like a loop or garbage)."""
+    import mlx.core as mx
+    from mlx_whisper import audio as A, decoding as D
+    mel = A.log_mel_spectrogram(audio, n_mels=model.dims.n_mels, padding=A.N_SAMPLES)
+    mel = A.pad_or_trim(mel, A.N_FRAMES, axis=-2).astype(mx.float16)
+    feats = model.encoder(mel[None])
+    mx.eval(feats)
+    _, probs = model.detect_language(feats)
+    probs = probs[0] if isinstance(probs, list) else probs
+    lang = "en" if probs.get("en", 0) > probs.get("da", 0) else "da"
+    if task == "translate":
+        lang = "da" if probs.get("da", 0) >= probs.get("en", 0) else "en"
+    r = None
+    for temp in (0.0, 0.2, 0.4):
+        opts = D.DecodingOptions(language=lang, task=task, temperature=temp, sample_len=budget,
+                                 prompt=prompt, without_timestamps=False, fp16=True)  # timestamp mode: 14.6% vs 16.0% WER on our clips
+        r = D.decode(model, feats, opts)
+        r = r[0] if isinstance(r, list) else r
+        if r.no_speech_prob > 0.6 and r.avg_logprob < -1.0:
+            return "", lang  # Whisper itself thinks nobody spoke
+        if r.compression_ratio <= 2.4 and r.avg_logprob >= -1.0:
+            break
+    return r.text.strip(), lang
 
 
 def svale():
@@ -82,6 +142,47 @@ def svale():
 def _sub_phrase(text, phrase, repl):
     pat = r"(?<![\wæøå])" + re.escape(phrase) + r"(?![\wæøå])"
     return re.sub(pat, lambda _: repl, text, flags=re.IGNORECASE)
+
+
+UNDO_PHRASES = {"slet det", "slet det igen", "fortryd", "fortryd det", "scratch that", "undo that", "delete that"}
+# Spoken punctuation/layout. Only the unambiguous Danish words; English gets new line/paragraph.
+COMMANDS = [
+    (r",?\s*\b(?:nyt\s?afsnit|new\s?paragraph)\b[,.!?]?\s*", "\n\n"),
+    (r",?\s*\b(?:ny\s?linje|new\s?line)\b[,.!?]?\s*", "\n"),
+    (r"\s*[,.]?\s*\bspørgsmålstegn\b[,.!?]?", "?"),
+    (r"\s*[,.]?\s*\budråbstegn\b[,.!?]?", "!"),
+    (r"\s*[,.]?\s*\bpunktum\b[,.!?]?", "."),
+    (r"\s*[,.]?\s*\bkomma\b[,.]?", ","),
+    (r"\s*[,.]?\s*\bkolon\b[,.]?", ":"),
+]
+
+
+def _ratio(a, b):
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return 1 - prev[-1] / max(len(a), len(b), 1)
+
+
+def is_undo(text):
+    """The whole utterance is an undo phrase (allowing a mis-heard letter: "fortrød det")."""
+    t = re.sub(r"[^\wæøå ]", "", text.lower()).strip()
+    if not t or len(t.split()) > 4:
+        return False
+    compact = t.replace(" ", "")
+    return t in UNDO_PHRASES or any(_ratio(compact, p.replace(" ", "")) >= 0.8 for p in UNDO_PHRASES)
+
+
+def apply_commands(t):
+    for pat, rep_ in COMMANDS:
+        t = re.sub(pat, rep_, t, flags=re.IGNORECASE)
+    # capitalise after a spoken line break or full stop
+    t = re.sub(r"([.!?]\s+|\n)([a-zæøå])", lambda m: m.group(1) + m.group(2).upper(), t)
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    return t.strip(" ")
 
 
 def clean(text, d, sentence_case):
@@ -154,33 +255,68 @@ def looks_like_prompt_echo(text, prompt):
     return "ordliste" in text.lower() or (len(text) > 20 and text.strip(" .") in prompt)
 
 
-def transcribe(pcm: np.ndarray, engine: str):
+def build_prompt(words, context):
+    """Word list first, then the text right before the cursor (closest to the speech, so Whisper
+    continues it: same names, same casing, mid-sentence stays mid-sentence)."""
+    parts = []
+    if words:
+        parts.append("Ordliste: " + ", ".join(words) + ".")
+    if context:
+        tail = context[-220:]
+        if len(context) > 220 and " " in tail:
+            tail = tail[tail.index(" ") + 1:]
+        parts.append(tail.strip())
+    return " ".join(parts) or None
+
+
+def transcribe(pcm: np.ndarray, engine: str, task="transcribe", context="", commands=False):
+    """-> (text, raw, language, command)"""
     d = load_dictionary()
     audio = np.concatenate([pcm, PAD])
-    if engine == "fast":
+    if engine == "fast" and task == "transcribe":
         if not (SVALE_PATH / "model.safetensors").exists():
             raise FileNotFoundError("Hurtig er ikke installeret: kør ./install.sh --fast")
         import mlx.core as mx
         from parakeet_mlx.audio import get_logmel
         m = svale()
         raw = m.generate(get_logmel(mx.array(audio), m.preprocessor_config))[0].text.strip()
-        return clean(raw, d, sentence_case=True), raw, "da"
-
-    words = d.get("words", [])
-    prompt = ("Ordliste: " + ", ".join(words) + ".") if words else None
-    mw = whisper()
-    # Nobody says more than ~6 tokens a second; cap the output so a repetition loop can't run on
-    # (it also stops a loop from costing seconds of decoding).
-    budget = max(24, int(len(pcm) / SR * 10) + 12)
-    kw = dict(path_or_hf_repo=WHISPER_REPO, initial_prompt=prompt, condition_on_previous_text=False,
-              temperature=(0.0, 0.2, 0.4), sample_len=budget)
-    r = mw.transcribe(audio, **kw)
-    if r.get("language") not in ("da", "en"):  # mixed Danish/English: never Norwegian/Swedish/...
-        r = mw.transcribe(audio, language="da", **kw)
-    raw = collapse_repeats(r["text"].strip())
-    if prompt and looks_like_prompt_echo(raw, prompt):
-        raw = ""
-    return clean(raw, d, sentence_case=False), raw, r.get("language")
+        lang = "da"
+        text = clean(raw, d, sentence_case=True)
+    else:
+        words = d.get("words", [])
+        if task == "translate":
+            # A bare list (no Danish "Ordliste:") keeps names right without pulling the output to Danish.
+            prompt = (", ".join(words) + ".") if words else None
+        else:
+            prompt = build_prompt(words, context)
+        # Nobody says more than ~6 tokens a second; cap the output so a repetition loop can't run on.
+        budget = max(24, int(len(pcm) / SR * 10) + 12)
+        if task == "translate":
+            if not translate_available():
+                raise FileNotFoundError("Oversættelse er ikke installeret: kør ./install.sh --translate")
+            model = _load_whisper("translate", TRANSLATE_REPO)
+        else:
+            model = whisper()
+        if len(audio) <= 30 * SR:
+            raw, lang = whisper_run(model, audio, prompt, budget, task)
+        else:  # longer than one Whisper window: the library's segment loop
+            import mlx_whisper
+            r = mlx_whisper.transcribe(audio, path_or_hf_repo=WHISPER_REPO if task == "transcribe" else TRANSLATE_REPO,
+                                       initial_prompt=prompt, condition_on_previous_text=False, task=task,
+                                       temperature=(0.0, 0.2, 0.4), language="da")
+            raw, lang = r["text"].strip(), r.get("language")
+        raw = collapse_repeats(raw)
+        word_prompt = build_prompt(words, "") if task == "transcribe" else prompt
+        if word_prompt and looks_like_prompt_echo(raw, word_prompt):
+            raw = ""
+        text = clean(raw, d, sentence_case=False)
+    if not re.search(r"[\wæøå]", text):
+        text = ""  # a lone "." from silence is nothing
+    if commands and is_undo(raw):
+        return "", raw, lang, "undo"
+    if commands:
+        text = apply_commands(text)
+    return text, raw, lang, None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -197,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if urlparse(self.path).path == "/health":
-            self._json(200, {"ok": True, "engines": sorted(_models)})
+            self._json(200, {"ok": True, "engines": sorted(_models), "translate": translate_available()})
         else:
             self._json(404, {"error": "not found"})
 
@@ -205,22 +341,33 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path != "/transcribe":
             return self._json(404, {"error": "not found"})
-        engine = parse_qs(u.query).get("engine", ["precise"])[0]
+        q = parse_qs(u.query)
+        engine = q.get("engine", ["precise"])[0]
+        task = "translate" if q.get("task", [""])[0] == "translate" else "transcribe"
+        commands = q.get("commands", ["0"])[0] == "1"
+        context = ""
+        if self.headers.get("X-Pladder-Context"):
+            import base64
+            try:
+                context = base64.b64decode(self.headers["X-Pladder-Context"]).decode("utf-8", "replace")
+            except ValueError:
+                context = ""
         n = int(self.headers.get("Content-Length", "0"))
         pcm = np.frombuffer(self.rfile.read(n), np.int16).astype(np.float32) / 32768
         # Too short, or no real speech in it: nothing was said (Whisper would invent something).
         if len(pcm) < SR * 0.6 or speech_seconds(pcm) < 0.3:
-            return self._json(200, {"text": "", "raw": "", "language": None, "ms": 0})
+            return self._json(200, {"text": "", "raw": "", "language": None, "ms": 0, "command": None})
         t = time.perf_counter()
         try:
             with lock:
-                text, raw, lang = transcribe(pcm, engine)
+                text, raw, lang, command = transcribe(pcm, engine, task, context, commands)
         except Exception as e:  # report, never crash the server
             log("transcribe failed:", repr(e))
             return self._json(500, {"error": str(e)})
         ms = round((time.perf_counter() - t) * 1000)
-        log(f"{engine} {len(pcm)/SR:.1f}s audio -> {ms} ms [{lang}] {text[:80]!r}")
-        self._json(200, {"text": text, "raw": raw, "language": lang, "ms": ms})
+        log(f"{engine}{'/translate' if task == 'translate' else ''} {len(pcm)/SR:.1f}s audio -> {ms} ms "
+            f"[{lang}]{' ctx' if context else ''}{' cmd=' + command if command else ''} {text[:80]!r}")
+        self._json(200, {"text": text, "raw": raw, "language": lang, "ms": ms, "command": command})
 
 
 def warm(engine):

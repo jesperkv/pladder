@@ -18,6 +18,9 @@ final class Dictator: ObservableObject {
     @Published var levels: [Float] = Array(repeating: 0, count: Dictator.barCount)
     @Published var engineReady = false
     @Published var elapsed: TimeInterval = 0
+    /// ⇧ held while dictating: this one comes out in English.
+    @Published var translate = false
+    @Published var canTranslate = false
 
     let recorder = Recorder()
     let engine = EngineClient()
@@ -28,6 +31,8 @@ final class Dictator: ObservableObject {
     private var targetApp: String?
     private var tick: Timer?
     private var resetWork: DispatchWorkItem?
+    private var session: DictationSession?
+    private var startField: FocusField?
 
     var isListening: Bool { if case .listening = phase { return true }; return false }
     var isHandsFree: Bool { phase == .listening(handsFree: true) }
@@ -36,7 +41,21 @@ final class Dictator: ObservableObject {
         engine.onReadyChange = { [weak self] r in
             self?.engineReady = r
             // The engine owns the starter word list and writes dictionary.json on first start.
-            if r { Store.shared.loadDictionary() }
+            if r {
+                Store.shared.loadDictionary()
+                guard let engine = self?.engine else { return }
+                Task { [weak self] in
+                    await engine.refreshCapabilities()
+                    let can = engine.canTranslate
+                    await MainActor.run { self?.canTranslate = can }
+                }
+            }
+        }
+        Memory.shared.onLearned = { [weak self] word in
+            DispatchQueue.main.async {
+                guard let self, case .idle = self.phase else { return }
+                self.flash(.message(L("Lært: %@", word)), for: 2.2)
+            }
         }
         engine.start()
         recorder.onLevel = { [weak self] l in
@@ -45,6 +64,10 @@ final class Dictator: ObservableObject {
         hotkey.onPress = { [weak self] in self?.keyDown() }
         hotkey.onRelease = { [weak self] held in self?.keyUp(heldFor: held) }
         hotkey.onChord = { [weak self] in self?.cancel(quiet: true) }
+        hotkey.onShift = { [weak self] in
+            guard let self, self.isListening, !self.translate else { return }
+            withAnimation(Motion.spring) { self.translate = true }
+        }
         hotkey.onEscape = { [weak self] in if self?.isListening == true { self?.cancel(quiet: false) } }
         hotkey.install()
     }
@@ -84,14 +107,23 @@ final class Dictator: ObservableObject {
 
     func start(handsFree: Bool) {
         resetWork?.cancel()
-        guard engineReady else { flash(.message("Motoren starter stadig…")); return }
+        guard engineReady else { flash(.message(L("Motoren starter stadig…"))); return }
         guard AVCaptureAuthorization.granted else {
             AVCaptureAuthorization.request()
-            flash(.message("Giv Pladder adgang til mikrofonen"))
+            flash(.message(L("Giv Pladder adgang til mikrofonen")))
             return
         }
         targetApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        Memory.shared.checkForEdits()  // learn from the last one before you move on
+        startField = FocusField.current()
+        let store = Store.shared
+        let s = DictationSession(engine: engine, choice: store.engine,
+                                 context: store.useContext ? startField?.before : nil, commands: store.voiceCommands)
+        session = s
+        translate = false
+        recorder.onPCM = { [weak s] d in s?.append(d) }
         do { try recorder.start() } catch {
+            session = nil
             flash(.message(error.localizedDescription)); return
         }
         startedAt = Date()
@@ -109,36 +141,78 @@ final class Dictator: ObservableObject {
         guard isListening else { return }
         tick?.invalidate()
         _ = recorder.stop()
+        session = nil
+        translate = false
         if !quiet { Sounds.cancel() }
         withAnimation(Motion.spring) { phase = .idle }
         levels = Array(repeating: 0, count: Dictator.barCount)
     }
 
     func finish() {
-        guard isListening else { return }
+        guard isListening, let session else { return }
         tick?.invalidate()
-        let (pcm, seconds) = recorder.stop()
+        let (_, seconds) = recorder.stop()  // audio has already streamed into the session
+        self.session = nil
         let releasedAt = Date()
+        let wantsEnglish = translate
         Sounds.stop()
         withAnimation(Motion.spring) { phase = .transcribing }
         levels = Array(repeating: 0, count: Dictator.barCount)
-        let engineChoice = Store.shared.engine
+        if wantsEnglish && !engine.canTranslate {
+            flash(.message(L("Oversættelse er ikke installeret · ./install.sh --translate")), for: 4)
+            translate = false
+            return
+        }
         let app = targetApp
+        let field = startField
         Task {
             do {
-                let text = try await engine.transcribe(pcm, engine: engineChoice)
+                let out = try await session.finish(translate: wantsEnglish)
                 await MainActor.run {
-                    guard !text.isEmpty else { self.flash(.message("Jeg hørte ikke noget")); return }
-                    let ok = Paster.insert(text + " ")
-                    let ms = Int(Date().timeIntervalSince(releasedAt) * 1000)
-                    Log.write("dictation \(String(format: "%.1f", seconds))s → \(ms) ms in \(app ?? "?")")
-                    Store.shared.add(Dictation(date: Date(), text: text, seconds: seconds, latencyMs: ms, app: app))
-                    self.flash(ok ? .done : .copied, for: ok ? 0.7 : 4)
+                    self.translate = false
+                    self.deliver(out, field: field, seconds: seconds, releasedAt: releasedAt, app: app,
+                                 chunks: session.chunksSent)
                 }
             } catch {
-                await MainActor.run { self.flash(.message("Noget gik galt: \(error.localizedDescription)")) }
+                await MainActor.run {
+                    self.translate = false
+                    self.flash(.message(L("Noget gik galt: %@", error.localizedDescription)))
+                }
                 Log.write("transcribe failed: \(error)")
             }
+        }
+    }
+
+    /// The one place text reaches the screen: live dictations and test feeds both end here.
+    func deliver(_ out: DictationSession.Outcome, field: FocusField?, seconds: Double, releasedAt: Date,
+                 app: String?, chunks: Int) {
+        if out.command == "undo" {
+            switch Memory.shared.undo() {
+            case .done: flash(.done, for: 0.7)
+            case .nothing: flash(.message(L("Der er ikke noget at fortryde")))
+            case .notHere: flash(.message(L("Kan ikke fortryde her")))
+            }
+            return
+        }
+        guard !out.text.isEmpty else { flash(.message(L("Jeg hørte ikke noget"))); return }
+        let store = Store.shared
+        // Re-read the field now: shaping must match where the text actually lands.
+        let now = FocusField.current() ?? field
+        let typed = Shaper.shape(out.text, before: store.useContext ? now?.before : nil, words: store.words)
+        let ok = Paster.insert(typed)
+        let ms = Int(Date().timeIntervalSince(releasedAt) * 1000)
+        Log.write("dictation \(String(format: "%.1f", seconds))s, \(chunks) live chunk(s) → \(ms) ms in \(app ?? "?")")
+        if ok { Memory.shared.remember(typed, before: now) }
+        store.add(Dictation(date: Date(), text: out.text, seconds: seconds, latencyMs: ms, app: app))
+        flash(ok ? .done : .copied, for: ok ? 0.7 : 4)
+    }
+
+    /// Menu: take back the last dictation.
+    func undoLast() {
+        switch Memory.shared.undo() {
+        case .done: flash(.done, for: 0.7)
+        case .nothing: flash(.message(L("Der er ikke noget at fortryde")))
+        case .notHere: flash(.message(L("Kan ikke fortryde her · klik i feltet først")))
         }
     }
 

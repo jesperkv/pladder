@@ -65,12 +65,12 @@ struct PillView: View {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 6) {
                     if dictator.isHandsFree {
-                        RoundGlassButton(symbol: "xmark", help: "Annullér (Esc)") { dictator.cancel(quiet: false) }
+                        RoundGlassButton(symbol: "xmark", help: L("Annullér (Esc)")) { dictator.cancel(quiet: false) }
                             .glassEffectID("cancel", in: ns)
                     }
                     pill.glassEffectID("pill", in: ns)
                     if dictator.isHandsFree {
-                        RoundGlassButton(symbol: "stop.fill", help: "Færdig") { dictator.finish() }
+                        RoundGlassButton(symbol: "stop.fill", help: L("Færdig")) { dictator.finish() }
                             .glassEffectID("stop", in: ns)
                     }
                 }
@@ -96,12 +96,13 @@ struct PillView: View {
             .onTapGesture { dictator.pillClicked() }
             .animation(Motion.spring, value: dictator.phase)
             .animation(Motion.spring, value: hover.on)
+            .animation(Motion.spring, value: dictator.translate)
     }
 
     private var size: CGSize {
         switch dictator.phase {
         case .idle: return hover.on ? CGSize(width: 196, height: 26) : CGSize(width: 38, height: 8)
-        case .listening: return CGSize(width: 64, height: 26)
+        case .listening: return CGSize(width: dictator.translate ? 92 : 64, height: 26)
         case .transcribing: return CGSize(width: 50, height: 26)
         case .done: return CGSize(width: 38, height: 26)
         case .copied: return CGSize(width: 268, height: 26)
@@ -113,13 +114,24 @@ struct PillView: View {
         switch dictator.phase {
         case .idle:
             if hover.on {
-                Text(dictator.engineReady ? "Hold \(store.hotkey.hint) for at tale · eller klik" : "Motoren varmer op…")
+                Text(dictator.engineReady ? L("Hold %@ for at tale · eller klik", store.hotkey.hint) : L("Motoren varmer op…"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.9))
                     .transition(.opacity)
             }
         case .listening:
-            VoiceMeter(level: CGFloat(dictator.levels.last ?? 0)).transition(.opacity)
+            HStack(spacing: 7) {
+                VoiceMeter(level: CGFloat(dictator.levels.last ?? 0))
+                if dictator.translate {
+                    Text("EN")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.black.opacity(0.85))
+                        .padding(.horizontal, 4).padding(.vertical, 1.5)
+                        .background(Capsule().fill(.white.opacity(0.9)))
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .transition(.opacity)
         case .transcribing:
             ThinkingDots().transition(.opacity)
         case .done:
@@ -128,7 +140,7 @@ struct PillView: View {
                 .foregroundStyle(.white)
                 .transition(.opacity)
         case .copied:
-            Text("Giv Pladder adgang under Tilgængelighed")
+            Text(L("Giv Pladder adgang under Tilgængelighed"))
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.9))
         case .message(let m):
             Text(m).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(1)

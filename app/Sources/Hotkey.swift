@@ -4,11 +4,13 @@ import AppKit
 /// - hold: talk while held, release to type it out
 /// - double-tap: hands-free; tap once more to finish
 /// - pressing any other key while holding cancels (so ⌥2 for "@" still works)
+/// - holding ⇧ as well (before or during) means "write it in English"
 /// Global key monitoring needs Accessibility access, the same permission pasting needs.
 final class Hotkey {
     var onPress: (() -> Void)?
     var onRelease: ((_ heldFor: TimeInterval) -> Void)?
     var onChord: (() -> Void)?
+    var onShift: (() -> Void)?
     var onEscape: (() -> Void)?
 
     private var monitors: [Any] = []
@@ -36,17 +38,22 @@ final class Hotkey {
             if isDown && !down {
                 // Ignore if another modifier is already held (a shortcut, not dictation).
                 let rest = e.modifierFlags.intersection(others).subtracting(flag)
-                guard rest.isEmpty else { return }
+                guard rest.isSubset(of: .shift) else { return }
                 down = true
                 downAt = Date()
                 onPress?()
+                if rest.contains(.shift) { onShift?() }
             } else if !isDown && down {
                 down = false
                 onRelease?(Date().timeIntervalSince(downAt))
             }
-        } else if down, !e.modifierFlags.intersection(others).subtracting(flag).isEmpty {
-            down = false
-            onChord?()  // e.g. ⌘ pressed while holding: it's a shortcut
+        } else if down {
+            let rest = e.modifierFlags.intersection(others).subtracting(flag)
+            if rest == .shift { onShift?() }  // ⇧ while talking: English
+            else if !rest.isEmpty && !rest.isSubset(of: .shift) {
+                down = false
+                onChord?()  // e.g. ⌘ pressed while holding: it's a shortcut
+            }
         }
     }
 

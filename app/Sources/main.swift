@@ -43,12 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let status = NSMenuItem(title: dictator.engineReady ? "Klar · hold \(Store.shared.hotkey.hint) for at tale" : "Motoren varmer op…",
+        let status = NSMenuItem(title: dictator.engineReady ? L("Klar · hold %@ for at tale", Store.shared.hotkey.hint) : L("Motoren varmer op…"),
                                 action: nil, keyEquivalent: "")
         status.isEnabled = false
         menu.addItem(status)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Åbn Pladder", action: #selector(openHub), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: L("Åbn Pladder"), action: #selector(openHub), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: L("Fortryd sidste diktering"), action: #selector(undoLast), keyEquivalent: "").target = self
         menu.addItem(.separator())
         for e in Engine.allCases {
             let item = NSMenuItem(title: "\(e.title) — \(e.detail)", action: #selector(pickEngine(_:)), keyEquivalent: "")
@@ -58,11 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Indstillinger…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "Afslut Pladder", action: #selector(quit), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: L("Indstillinger…"), action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: L("Afslut Pladder"), action: #selector(quit), keyEquivalent: "q").target = self
     }
 
     @objc func openHub() { hub.show(.dictations) }
+    @objc func undoLast() {
+        // The menu took focus from the field: give it back before looking for the text.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.dictator.undoLast() }
+    }
     @objc func openSettings() { hub.show(.settings) }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func pickEngine(_ sender: NSMenuItem) {
@@ -83,11 +88,15 @@ enum DebugHooks {
             case "phase:listening", "phase:handsfree":
                 d.levels = (0..<Dictator.barCount).map { i in Float(0.35 + 0.6 * abs(sin(Double(i) * 0.7))) }
                 withAnimation(Motion.spring) { d.phase = .listening(handsFree: cmd == "phase:handsfree") }
+            case "phase:english":
+                d.levels = (0..<Dictator.barCount).map { i in Float(0.35 + 0.6 * abs(sin(Double(i) * 0.7))) }
+                d.translate = true
+                withAnimation(Motion.spring) { d.phase = .listening(handsFree: false) }
             case "phase:transcribing": withAnimation(Motion.spring) { d.phase = .transcribing }
             case "phase:done": d.flash(.done, for: 30)
             case "phase:copied": d.flash(.copied, for: 30)
             case "phase:message": d.flash(.message("Jeg hørte ikke noget"), for: 30)
-            case "phase:idle": withAnimation(Motion.spring) { d.phase = .idle }
+            case "phase:idle": d.translate = false; withAnimation(Motion.spring) { d.phase = .idle }
             case "hub": app.hub.showQuietly(.dictations)
             case "hub:dictionary": app.hub.showQuietly(.dictionary)
             case "hub:settings": app.hub.showQuietly(.settings)
@@ -108,26 +117,45 @@ enum DebugHooks {
                 for d in Store.shared.history where d.app?.hasSuffix("\u{200B}") == true { Store.shared.delete(d) }
             default:
                 if cmd.hasPrefix("feed:") { feed(path: String(cmd.dropFirst(5)), d) }
+                else if cmd.hasPrefix("feed-live:") { feed(path: String(cmd.dropFirst(10)), d, realtime: true) }
+                else if cmd.hasPrefix("feed-en:") { feed(path: String(cmd.dropFirst(8)), d, translate: true) }
+                else if cmd == "undo" { d.undoLast() }
             }
         }
     }
 
-    /// Runs a 16 kHz mono 16-bit WAV through the real engine + paste path.
-    static func feed(path: String, _ d: Dictator) {
+    /// Runs a 16 kHz mono 16-bit WAV through the real path: streamed into a session in 100 ms
+    /// pieces (as fast as the engine keeps up, like live chunking), then delivered like a dictation.
+    /// `feed:/a.wav` or `feed-en:/a.wav` (translate).
+    static func feed(path: String, _ d: Dictator, translate: Bool = false, realtime: Bool = false) {
         guard let data = FileManager.default.contents(atPath: path), data.count > 44 else { return }
         let pcm = data.subdata(in: 44..<data.count)
-        let released = Date()
+        let store = Store.shared
+        let field = FocusField.current()
+        let s = DictationSession(engine: d.engine, choice: store.engine,
+                                 context: store.useContext ? field?.before : nil, commands: store.voiceCommands)
         withAnimation(Motion.spring) { d.phase = .transcribing }
         Task {
+            let step = 3200  // 100 ms
+            var i = 0
+            while i < pcm.count {
+                s.append(pcm.subdata(in: i..<min(i + step, pcm.count)))
+                i += step
+                if realtime { try? await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            let released = Date()
             do {
-                let text = try await d.engine.transcribe(pcm, engine: Store.shared.engine)
+                let out = try await s.finish(translate: translate)
                 await MainActor.run {
-                    let ok = Paster.insert(text + " ")
-                    let ms = Int(Date().timeIntervalSince(released) * 1000)
-                    Log.write("feed \(path) → \(ms) ms: \(text)")
-                    Store.shared.add(Dictation(date: Date(), text: text, seconds: Double(pcm.count / 2) / 16000, latencyMs: ms,
-                                               app: NSWorkspace.shared.frontmostApplication?.localizedName))
-                    d.flash(ok ? .done : .copied, for: ok ? 0.7 : 4)
+                    // Test feeds only ever type into TextEdit: never into whatever happens to be in front.
+                    guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" else {
+                        Log.write("feed \(path): not typed, TextEdit is not in front · \(out.text)")
+                        withAnimation(Motion.spring) { d.phase = .idle }
+                        return
+                    }
+                    Log.write("feed \(path) → \(Int(Date().timeIntervalSince(released) * 1000)) ms after release, \(s.chunksSent) chunk(s): \(out.text)")
+                    d.deliver(out, field: field, seconds: Double(pcm.count / 2) / 16000, releasedAt: released,
+                              app: NSWorkspace.shared.frontmostApplication?.localizedName, chunks: s.chunksSent)
                 }
             } catch { Log.write("feed failed: \(error)") }
         }

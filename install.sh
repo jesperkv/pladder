@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs Pladder: the local speech engine (Python/MLX) + the macOS app.
 #   ./install.sh          Præcis engine (Whisper large-v3-turbo, Danish + English)
-#   ./install.sh --fast   also the Hurtig engine (svale-600M, Danish Parakeet; ~2.5 GB download + conversion)
+#   ./install.sh --fast        also the Hurtig engine (svale-600M, Danish Parakeet; ~2.5 GB download + conversion)
+#   ./install.sh --translate   also hold ⇧ to write in English (Whisper large-v3 4-bit, ~0.9 GB)
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
@@ -22,10 +23,16 @@ uv pip install -q --python engine/.venv/bin/python -r engine/requirements.txt
 say "Downloading Whisper large-v3-turbo (~1.6 GB, once)"
 engine/.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/whisper-large-v3-turbo')"
 
-if [ "${1:-}" = "--fast" ]; then
-  say "Setting up the Hurtig engine (svale-600M)"
-  engine/tools/setup_fast.sh
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --fast)
+      say "Setting up the Hurtig engine (svale-600M)"
+      engine/tools/setup_fast.sh ;;
+    --translate)
+      say "Downloading Whisper large-v3 4-bit for speak-Danish-write-English (~0.9 GB, once)"
+      engine/.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('mlx-community/whisper-large-v3-4bit')" ;;
+  esac
+done
 
 say "Building Pladder.app"
 app/build.sh

@@ -6,9 +6,9 @@ enum Page: String, Hashable, CaseIterable {
     case dictations, dictionary, settings
     var title: String {
         switch self {
-        case .dictations: return "Diktater"
-        case .dictionary: return "Ordbog"
-        case .settings: return "Indstillinger"
+        case .dictations: return L("Diktater")
+        case .dictionary: return L("Ordbog")
+        case .settings: return L("Indstillinger")
         }
     }
     var symbol: String {
@@ -72,7 +72,10 @@ struct HubView: View {
     @ObservedObject var router: HubRouter
     @ObservedObject var store = Store.shared
 
-    var body: some View {
+    // Re-built from scratch when you change the interface language, so every string follows.
+    var body: some View { split.id(store.uiLanguageRaw) }
+
+    private var split: some View {
         NavigationSplitView {
             List(selection: Binding(get: { router.page }, set: { if let p = $0 { router.page = p } })) {
                 ForEach(Page.allCases, id: \.self) { p in
@@ -118,9 +121,9 @@ struct EngineStatus: View {
                 .fill(dictator.engineReady ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
-                Text(dictator.engineReady ? "Klar · \(store.engine.title)" : "Motoren varmer op…")
+                Text(dictator.engineReady ? L("Klar · %@", store.engine.title) : L("Motoren varmer op…"))
                     .font(.system(size: 12, weight: .medium))
-                Text("Hold \(store.hotkey.hint) for at tale")
+                Text(L("Hold %@ for at tale", store.hotkey.hint))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
@@ -146,9 +149,9 @@ struct DictationsPage: View {
         let groups = Dictionary(grouping: filtered) { cal.startOfDay(for: $0.date) }
         return groups.keys.sorted(by: >).map { day in
             let title: String
-            if cal.isDateInToday(day) { title = "I dag" }
-            else if cal.isDateInYesterday(day) { title = "I går" }
-            else { title = day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "da_DK"))) }
+            if cal.isDateInToday(day) { title = L("I dag") }
+            else if cal.isDateInYesterday(day) { title = L("I går") }
+            else { title = day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Strings.current.locale)) }
             return (title, groups[day]!.sorted { $0.date > $1.date })
         }
     }
@@ -160,23 +163,23 @@ struct DictationsPage: View {
                     Text(greeting)
                         .font(.system(size: 30, weight: .semibold))
                         .tracking(-0.6)
-                    Text("Hold \(store.hotkey.hint) nede i et hvilket som helst tekstfelt, tal, og slip.")
+                    Text(L("Hold %@ nede i et hvilket som helst tekstfelt, tal, og slip.", store.hotkey.hint))
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                 }
                 GlassEffectContainer(spacing: 16) {
                     HStack(spacing: 14) {
-                        StatCard(value: store.totalWords.formatted(.number.locale(Locale(identifier: "da_DK"))), label: "ord dikteret", symbol: "text.word.spacing")
-                        StatCard(value: store.wordsPerMinute > 0 ? "\(store.wordsPerMinute)" : "–", label: "ord i minuttet", symbol: "speedometer")
-                        StatCard(value: store.minutesSaved > 0 ? "\(store.minutesSaved) min" : "–", label: "sparet mod at taste", symbol: "hourglass")
+                        StatCard(value: store.totalWords.formatted(.number.locale(Strings.current.locale)), label: L("ord dikteret"), symbol: "text.word.spacing")
+                        StatCard(value: store.wordsPerMinute > 0 ? "\(store.wordsPerMinute)" : "–", label: L("ord i minuttet"), symbol: "speedometer")
+                        StatCard(value: store.minutesSaved > 0 ? "\(store.minutesSaved) min" : "–", label: L("sparet mod at taste"), symbol: "hourglass")
                     }
                 }
                 if store.history.isEmpty {
                     EmptyHistory(hint: store.hotkey.hint)
                 } else {
                     HStack {
-                        Text("Historik").font(.system(size: 17, weight: .semibold))
+                        Text(L("Historik")).font(.system(size: 17, weight: .semibold))
                         Spacer()
-                        TextField("Søg", text: $query)
+                        TextField(L("Søg"), text: $query)
                             .textFieldStyle(.plain)
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .frame(width: 220)
@@ -208,7 +211,7 @@ struct DictationsPage: View {
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
-        let part = h < 5 ? "God nat" : h < 10 ? "Godmorgen" : h < 12 ? "God formiddag" : h < 18 ? "God eftermiddag" : "God aften"
+        let part = L(h < 5 ? "God nat" : h < 10 ? "Godmorgen" : h < 12 ? "God formiddag" : h < 18 ? "God eftermiddag" : "God aften")
         // `defaults write local.pladder.app displayName <name>` overrides; an empty value hides the name.
         let first = UserDefaults.standard.string(forKey: "displayName")
             ?? NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
@@ -242,7 +245,7 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(item.date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "da_DK"))))
+            Text(item.date.formatted(.dateTime.hour().minute().locale(Strings.current.locale)))
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 50, alignment: .leading)
@@ -263,10 +266,10 @@ struct HistoryRow: View {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 14)
                     }
                     .buttonStyle(.borderless)
-                    .help("Kopiér")
+                    .help(L("Kopiér"))
                     Button { Store.shared.delete(item) } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless)
-                        .help("Slet")
+                        .help(L("Slet"))
                 } else if let app = item.app {
                     Text(app).font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
@@ -279,8 +282,8 @@ struct HistoryRow: View {
     }
 
     private var meta: String {
-        let secs = String(format: "%.1f", Double(item.latencyMs) / 1000).replacingOccurrences(of: ".", with: ",")
-        return "\(item.words) ord · \(secs) s"
+        let secs = (Double(item.latencyMs) / 1000).formatted(.number.precision(.fractionLength(1)).locale(Strings.current.locale))
+        return L("%@ ord · %@ s", "\(item.words)", secs)
     }
 }
 
@@ -292,8 +295,8 @@ struct EmptyHistory: View {
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(.secondary)
                 .symbolEffect(.variableColor.iterative, options: .repeat(.continuous))
-            Text("Ingen diktater endnu").font(.system(size: 17, weight: .semibold))
-            Text("Stil markøren i et tekstfelt, hold \(hint) nede og begynd at tale.\nSlip tasten, så står teksten der.")
+            Text(L("Ingen diktater endnu")).font(.system(size: 17, weight: .semibold))
+            Text(L("Stil markøren i et tekstfelt, hold %@ nede og begynd at tale.\nSlip tasten, så står teksten der.", hint))
                 .font(.system(size: 13.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -314,13 +317,13 @@ struct DictionaryPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Ordbog").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
-                    Text("Navne og fagord Pladder skal kende, og rettelser den altid laver.")
+                    Text(L("Ordbog")).font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                    Text(L("Navne og fagord Pladder skal kende, og rettelser den altid laver."))
                         .font(.system(size: 14)).foregroundStyle(.secondary)
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle("Dine ord", detail: "Staves præcis sådan, når Pladder hører dem.")
+                    SectionTitle(L("Dine ord"), detail: L("Staves præcis sådan, når Pladder hører dem."))
                     GlassEffectContainer(spacing: 8) {
                         FlowLayout(spacing: 8) {
                             ForEach(store.words, id: \.self) { w in
@@ -329,7 +332,7 @@ struct DictionaryPage: View {
                                     store.saveDictionary()
                                 }
                             }
-                            TextField("Tilføj ord…", text: $newWord)
+                            TextField(L("Tilføj ord…"), text: $newWord)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 13))
                                 .frame(width: 130)
@@ -341,7 +344,7 @@ struct DictionaryPage: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    SectionTitle("Rettelser", detail: "Når Pladder skriver det til venstre, bliver det til det til højre.")
+                    SectionTitle(L("Rettelser"), detail: L("Når Pladder skriver det til venstre, bliver det til det til højre."))
                     VStack(spacing: 0) {
                         ForEach(store.replacements) { r in
                             HStack(spacing: 14) {
@@ -359,10 +362,10 @@ struct DictionaryPage: View {
                             Divider().padding(.leading, 16)
                         }
                         HStack(spacing: 14) {
-                            TextField("Skrevet som…", text: $from).textFieldStyle(.plain)
+                            TextField(L("Skrevet som…"), text: $from).textFieldStyle(.plain)
                             Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-                            TextField("Skal være…", text: $to).textFieldStyle(.plain).onSubmit(addReplacement)
-                            Button("Tilføj", action: addReplacement)
+                            TextField(L("Skal være…"), text: $to).textFieldStyle(.plain).onSubmit(addReplacement)
+                            Button(L("Tilføj"), action: addReplacement)
                                 .buttonStyle(.glass)
                                 .disabled(from.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
@@ -471,30 +474,30 @@ struct SettingsPage: View {
             Section {
             } header: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Indstillinger").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                    Text(L("Indstillinger")).font(.system(size: 30, weight: .semibold)).tracking(-0.6)
                         .foregroundStyle(.primary)
-                    Text("Tast, motor og tilladelser.").font(.system(size: 14, weight: .regular)).foregroundStyle(.secondary)
+                    Text(L("Tast, motor, sprog, smarte funktioner og tilladelser.")).font(.system(size: 14, weight: .regular)).foregroundStyle(.secondary)
                 }
                 .textCase(nil)
                 .padding(.top, 18).padding(.bottom, 4)
             }
             Section {
-                Picker("Tast", selection: $store.hotkeyRaw) {
+                Picker(L("Tast"), selection: $store.hotkeyRaw) {
                     ForEach(HotkeyChoice.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: store.hotkeyRaw) { dictator.hotkey.install() }
             } header: {
-                Text("Genvej")
+                Text(L("Genvej"))
             } footer: {
                 Text(store.hotkey == .fn
-                     ? "Fn kræver, at 🌐-tasten er sat til “Gør ingenting” under Systemindstillinger → Tastatur."
-                     : "Hold for at tale · dobbelttryk for håndfri · Esc annullerer.")
+                     ? L("Fn kræver, at 🌐-tasten er sat til “Gør ingenting” under Systemindstillinger → Tastatur.")
+                     : L("Hold for at tale · dobbelttryk for håndfri · Esc annullerer."))
                     .foregroundStyle(.secondary)
             }
 
-            Section("Motor") {
-                Picker("Motor", selection: $store.engineRaw) {
+            Section(L("Motor")) {
+                Picker(L("Motor"), selection: $store.engineRaw) {
                     ForEach(Engine.allCases) { e in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(e.title)
@@ -507,9 +510,39 @@ struct SettingsPage: View {
                 .labelsHidden()
             }
 
-            Section("Generelt") {
-                Toggle("Lyde ved start og stop", isOn: $store.sounds)
-                Toggle("Start Pladder ved login", isOn: $launchAtLogin)
+            Section {
+                Toggle(isOn: $store.useContext) {
+                    SettingLabel(L("Brug teksten omkring markøren"),
+                                 L("Pladder læser det, der står før markøren, så navne og stavning passer, og sætter selv mellemrum og stort/lille bogstav."))
+                }
+                Toggle(isOn: $store.learn) {
+                    SettingLabel(L("Lær af mine rettelser"),
+                                 L("Retter du et ord lige efter en diktering, kommer det i Ordbogen. Retter du det samme to gange, bliver det en fast rettelse."))
+                }
+                Toggle(isOn: $store.voiceCommands) {
+                    SettingLabel(L("Talekommandoer"),
+                                 L("Sig “ny linje”, “nyt afsnit”, “punktum”, “komma”, “spørgsmålstegn”, “udråbstegn” eller “kolon”. Sig “slet det” for at fjerne det sidste, du dikterede."))
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    SettingLabel(L("Skriv på engelsk"), L("Hold ⇧ sammen med %@, mens du taler, så skriver Pladder det på engelsk.", store.hotkey.hint))
+                    Spacer()
+                    Text(dictator.canTranslate ? L("Klar") : L("Ikke installeret"))
+                        .font(.callout).foregroundStyle(dictator.canTranslate ? .green : .secondary)
+                }
+            } header: {
+                Text(L("Smart"))
+            } footer: {
+                Text(dictator.canTranslate ? L("Alt sker på din Mac. Intet sendes nogen steder hen.")
+                     : L("Engelsk kræver en ekstra model (0,9 GB): kør ./install.sh --translate. Alt sker på din Mac."))
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("Generelt")) {
+                Picker(L("Sprog"), selection: $store.uiLanguageRaw) {
+                    ForEach(UILanguage.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                Toggle(L("Lyde ved start og stop"), isOn: $store.sounds)
+                Toggle(L("Start Pladder ved login"), isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) {
                         do {
                             if launchAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
@@ -517,12 +550,12 @@ struct SettingsPage: View {
                     }
             }
 
-            Section("Tilladelser") {
-                PermissionRow(title: "Mikrofon", detail: "Så Pladder kan høre dig.", ok: micStatus == .authorized) {
+            Section(L("Tilladelser")) {
+                PermissionRow(title: L("Mikrofon"), detail: L("Så Pladder kan høre dig."), ok: micStatus == .authorized) {
                     if micStatus == .notDetermined { AVCaptureAuthorization.request() }
                     else { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!) }
                 }
-                PermissionRow(title: "Tilgængelighed", detail: "Så tasten virker overalt, og teksten kan sættes ind.", ok: axTrusted) {
+                PermissionRow(title: L("Tilgængelighed"), detail: L("Så tasten virker overalt, og teksten kan sættes ind."), ok: axTrusted) {
                     Paster.askForAccess()
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
                 }
@@ -535,6 +568,18 @@ struct SettingsPage: View {
         .onReceive(poll) { _ in
             axTrusted = Paster.trusted
             micStatus = AVCaptureAuthorization.status
+        }
+    }
+}
+
+struct SettingLabel: View {
+    let title: String
+    let detail: String
+    init(_ title: String, _ detail: String) { self.title = title; self.detail = detail }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -552,11 +597,11 @@ struct PermissionRow: View {
             }
             Spacer()
             if ok {
-                Label("Givet", systemImage: "checkmark.circle.fill")
+                Label(L("Givet"), systemImage: "checkmark.circle.fill")
                     .labelStyle(.titleAndIcon)
                     .foregroundStyle(.green)
             } else {
-                Button("Giv adgang", action: fix).buttonStyle(.glassProminent)
+                Button(L("Giv adgang"), action: fix).buttonStyle(.glassProminent)
             }
         }
     }
