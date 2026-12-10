@@ -15,7 +15,7 @@ Pladder ("chatter" in Danish) is a Wispr Flow–style dictation app built on Whi
 - **Hold to talk.** Hold right ⌥ (or Fn) in any text field, talk, release. A small smoked-glass pill at the bottom of the screen shows you're being heard.
 - **Hands-free.** Double-tap the key to keep listening. Click ■ or tap the key again to finish, or press Esc to cancel.
 - **Types directly.** Text is inserted as keystrokes at your cursor. Your clipboard is never touched.
-- **Fast.** While you talk, every finished phrase is already being transcribed, so after you let go only the last bit is left. On an M1 Pro, the text appears about 0.6–1 s after you release the key.
+- **Fast.** While you talk, every finished phrase is already being transcribed, so after you let go only the last bit is left. On an M1 Pro, the text appears about 0.6–1 s after you release the key. In daily use that's noticeably faster than Wispr Flow, and nothing leaves your Mac.
 - **Knows where you are.** Pladder reads the text just before your cursor. Whisper uses it as context, so names and spelling stay consistent and a continued sentence stays mid-sentence. Pladder also adds the space and the capital or small letter for you. Password fields are never read.
 - **Voice commands.** Say "ny linje"/"new line", "nyt afsnit"/"new paragraph", "punktum", "komma", "spørgsmålstegn", "udråbstegn" or "kolon". Line breaks are typed as Shift+Return, so chat apps don't send.
 - **Undo.** Say "slet det" or "scratch that", or choose *Undo last dictation* in the menu bar. Pladder only removes the text if it's still there, untouched.
