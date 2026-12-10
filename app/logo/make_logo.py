@@ -6,7 +6,7 @@ from pathlib import Path
 
 OUT = Path(__file__).parent
 rnd = random.Random(7)
-INK, ORANGE, YELLOW, TEAL, RED, BLUE, PINK = "#262B40", "#F2862B", "#F6C431", "#36AFA6", "#E2463F", "#3E8FD8", "#F08DA0"
+INK = "#1E1E22"
 
 
 def noise1d(n, amp, smooth=6):
@@ -112,93 +112,111 @@ FILTERS = """
 </filter>"""
 
 
+def sketch(pts, closed=True, amp=5.0, w=11, passes=2, overshoot=6, color=INK):
+    """Kid with a black crayon: goes round twice, never on the same line, never quite closing."""
+    out = []
+    for k in range(passes):
+        off = (rnd.uniform(-5, 5), rnd.uniform(-5, 5))
+        p = [(x + off[0], y + off[1]) for x, y in pts]
+        out.append(stroke(wobbly(p, amp, closed=closed, overshoot=overshoot if closed else 0),
+                          color=color, w=w if k == 0 else w * 0.55, extra=f'opacity="{1 if k == 0 else 0.7}"'))
+    return out
+
+
+def hatch(clip_id, bbox, angle, gap, w=6, opacity=0.8):
+    return scribble(clip_id, bbox, INK, angle=angle, gap=gap, width=w, opacity=opacity)
+
+
 def fish():
+    """Black crayon only. Lopsided on purpose: humped back, saggy belly, one huge eye,
+    a crooked open mouth with three teeth. The ugliness is in the drawing, the calm in the layout."""
     g = []
-    body = ellipse_pts(450, 585, 245, 168, n=56, egg=0.12, lump=0.035)
+    # body: lopsided lemon, hump on the back, belly sagging toward the tail
+    body = []
+    for i in range(60):
+        t = 2 * math.pi * i / 60
+        rx, ry = 250, 165
+        hump = 28 * max(0, -math.sin(t)) * max(0, math.cos(t + 1.2))   # back hump behind the head
+        sag = 22 * max(0, math.sin(t)) * max(0, -math.cos(t))           # belly sags at the rear
+        point = 1 + 0.16 * max(0, math.cos(t)) ** 3                     # pointy nose
+        body.append((455 + rx * math.cos(t) * point, 585 + (ry + hump + sag) * math.sin(t)))
     body_d = smooth_path(body, closed=True)
-    tail = line_pts([(238, 585), (92, 452), (118, 590), (96, 728), (238, 585)], per=8)[:-1]
-    fin = line_pts([(360, 432), (420, 335), (478, 360), (548, 420)], per=8)
-    belly_fin = line_pts([(400, 748), (440, 822), (478, 806), (515, 752)], per=8)
-    defs = (f'<clipPath id="cb"><path d="{body_d}" transform="translate(450 585) scale(1.07) translate(-450 -585)"/></clipPath>'
-            f'<clipPath id="ct"><path d="{smooth_path(tail, True)}" transform="translate(160 590) scale(1.1) translate(-160 -590)"/></clipPath>'
-            f'<clipPath id="cf"><path d="{smooth_path(fin + [(360, 432)], True)}"/></clipPath>'
-            f'<clipPath id="cbf"><path d="{smooth_path(belly_fin, True)}"/></clipPath>')
-    # colour first, outlines on top (that's how kids do it too: colour goes over the line)
-    g.append(scribble("ct", (80, 440, 250, 740), YELLOW, angle=62, gap=20))
-    g.append(scribble("cf", (350, 320, 560, 440), TEAL, angle=20, gap=18, width=13))
-    g.append(scribble("cbf", (390, 740, 530, 830), TEAL, angle=70, gap=16, width=13))
-    g.append(scribble("cb", (200, 410, 700, 760), ORANGE, angle=-26, gap=15))
-    # outlines: drawn twice, slightly off, never quite closing
-    g.append(stroke(wobbly(body, 6, overshoot=6), w=13))
-    g.append(stroke(wobbly(tail, 5, closed=False), w=12))
-    # tail stripes
-    for (a, b) in [((150, 520), (205, 585)), ((140, 655), (200, 598))]:
-        g.append(stroke(wobbly(line_pts([a, b], 6), 2, closed=False), color="#D9A01E", w=9))
-    g.append(stroke(wobbly(fin, 4, closed=False), w=11))
-    g.append(stroke(wobbly(belly_fin, 3.5, closed=False), w=10))
-    # scales: a few lazy U's
-    for (x, y) in [(400, 545), (455, 600), (360, 630), (420, 665), (330, 560)]:
-        arc = [(x - 24 + 48 * i / 10, y + 22 * math.sin(math.pi * i / 10)) for i in range(11)]
-        g.append(stroke(wobbly(arc, 2, closed=False), color="#B85A1C", w=8))
-    # gill
-    gill = [(560 + 18 * math.sin(math.pi * i / 10), 505 + 150 * i / 10) for i in range(11)]
-    g.append(stroke(wobbly(gill, 2.5, closed=False), w=9))
-    # cheek
-    g.append(f'<circle cx="640" cy="640" r="26" fill="{PINK}" opacity="0.75" filter="url(#crayon)"/>')
-    # big eye
-    g.append(f'<path d="{wobbly(ellipse_pts(612, 520, 54, 56, 36), 2.5)}" fill="#FFFDF7" filter="url(#crayon)"/>')
-    g.append(stroke(wobbly(ellipse_pts(612, 520, 54, 56, 36), 2.5, overshoot=3), w=10))
-    g.append(f'<path d="{wobbly(ellipse_pts(630, 528, 23, 25, 24), 1.5)}" fill="{INK}" filter="url(#crayon)"/>')
-    g.append('<circle cx="638" cy="518" r="7" fill="#FFFDF7"/>')
-    # open mouth, mid-word
-    mouth = ellipse_pts(700, 604, 26, 36, 32, lump=0.05)
-    g.append(f'<path d="{wobbly(mouth, 2)}" fill="#8E1F2A" filter="url(#crayon)"/>')
-    g.append(f'<path d="{wobbly(ellipse_pts(702, 622, 15, 11, 20), 1)}" fill="{RED}" filter="url(#crayon)"/>')
-    g.append(stroke(wobbly(mouth, 2.5, overshoot=3), w=11))
+    defs = f'<clipPath id="cb"><path d="{body_d}"/></clipPath>'
+    # the classic kid fish: tail lines cross the body end instead of joining it
+    tail = line_pts([(250, 545), (80, 420), (112, 585), (70, 760), (262, 640)], per=8)
+    fin = line_pts([(340, 440), (372, 352), (430, 395), (470, 338), (540, 425)], per=8)
+    belly_fin = line_pts([(395, 742), (410, 812), (462, 770)], per=8)
+    # sparse hatching on the back only: shading, not colouring
+    # a few loose shading strokes on the back only, each at its own angle
+    for i in range(6):
+        x = 330 + i * 42 + rnd.uniform(-8, 8)
+        top, bot = 418 + abs(i - 2.5) * 10 + rnd.uniform(-6, 6), 520 + rnd.uniform(-25, 15)
+        lean = rnd.uniform(18, 34)
+        g.append(f'<path d="M{x:.0f},{top:.0f} L{x + lean:.0f},{bot:.0f}" stroke="{INK}" stroke-width="6" '
+                 f'stroke-linecap="round" opacity="0.75" clip-path="url(#cb)" filter="url(#crayon)"/>')
+    g += sketch(body, amp=6, w=13)
+    g += sketch(tail, closed=False, amp=5, w=12)
+    g += sketch(fin, closed=False, amp=4, w=11, passes=1)
+    g += sketch(belly_fin, closed=False, amp=3, w=10, passes=1)
+    # gill: one shaky arc
+    g += sketch([(575 + 22 * math.sin(math.pi * i / 12), 500 + 165 * i / 12) for i in range(13)], closed=False, amp=3, w=9, passes=1)
+    # scales: crosses and ticks, unevenly spread, like a kid who got bored halfway
+    for (x, y, k) in [(380, 600, "x"), (430, 660, "v"), (330, 650, "x"), (470, 610, "v"), (305, 575, "v")]:
+        if k == "x":
+            g += sketch(line_pts([(x - 14, y - 14), (x + 14, y + 14)], 4), False, 1.5, 8, 1)
+            g += sketch(line_pts([(x + 14, y - 14), (x - 14, y + 14)], 4), False, 1.5, 8, 1)
+        else:
+            g += sketch(line_pts([(x - 16, y - 10), (x, y + 12), (x + 16, y - 10)], 4), False, 1.5, 8, 1)
+    # one huge eye, pupil looking off to the side (up toward its own words)
+    eye = ellipse_pts(628, 515, 62, 58, 36, lump=0.04)
+    g.append(f'<path d="{wobbly(eye, 2.5)}" fill="#FFFDF7"/>')
+    g += sketch(eye, amp=3, w=11, overshoot=4)
+    g.append(f'<path d="{wobbly(ellipse_pts(655, 497, 21, 24, 20), 1.5)}" fill="{INK}" filter="url(#crayon)"/>')
+    # crooked open mouth with three uneven teeth
+    mouth = [(694, 558), (752, 545), (760, 604), (744, 660), (690, 642), (676, 600)]
+    g.append(f'<path d="{smooth_path(mouth, True)}" fill="{INK}" opacity="0.9" filter="url(#crayon)"/>')
+    g += sketch(line_pts(mouth + [mouth[0]], 5), closed=False, amp=2, w=10, passes=1)
+    for (x, y, h, wd) in [(704, 562, 30, 11), (731, 556, 22, 9), (722, 650, -26, 10)]:
+        g.append(f'<path d="M{x - wd},{y} L{x + rnd.uniform(-3, 3):.0f},{y + h} L{x + wd},{y}" fill="#FFFDF7" '
+                 f'stroke="{INK}" stroke-width="4" stroke-linejoin="round"/>')
     return defs, g
 
 
 def bubbles_and_speech(with_speech=True):
     g = []
-    for (x, y, r) in [(768, 548, 15), (806, 480, 21), (850, 412, 13)]:
-        g.append(stroke(wobbly(ellipse_pts(x, y, r, r, 24), 1.8, overshoot=2), color=BLUE, w=8))
+    for (x, y, r) in [(792, 560, 13), (826, 492, 22), (866, 430, 11)]:
+        g += sketch(ellipse_pts(x, y, r, r * 0.9, 20), amp=1.8, w=8, passes=1, overshoot=3)
     if not with_speech:
         return g
-    # speech bubble: a lumpy round cloud with a little tail
-    cx, cy, rx, ry = 790, 238, 178, 108
+    cx, cy, rx, ry = 792, 236, 182, 104
     pts = []
     for i in range(60):
         t = 2 * math.pi * i / 60
-        r = 1 + 0.035 * math.sin(5 * t + 0.6)
-        pts.append((cx + rx * r * math.cos(t), cy + ry * r * math.sin(t)))
-    # tail toward the bubbles
-    k = 18  # around the bottom-left
-    pts = pts[:k] + [(742, 378), (700, 400)] + pts[k + 4:]
-    g.append(f'<path d="{smooth_path(pts, True)}" fill="#FFFDF7" opacity="0.96"/>')
-    g.append(stroke(wobbly(pts, 3, overshoot=4), w=11))
-    # "bla bla" in kid letters
+        r = 1 + 0.05 * math.sin(4 * t + 0.9) + 0.03 * math.sin(7 * t)
+        pts.append((cx + rx * r * math.cos(t), cy + ry * r * math.sin(t) * (1 - 0.1 * math.cos(t))))
+    k = 18
+    pts = pts[:k] + [(752, 372), (716, 408)] + pts[k + 4:]
+    g.append(f'<path d="{smooth_path(pts, True)}" fill="#FFFDF7" opacity="0.9"/>')
+    g += sketch(pts, amp=3.5, w=11, overshoot=5)
+
     def word(ox, oy, s=1.0):
-        out = []
-        # b
-        out.append(line_pts([(ox, oy - 66 * s), (ox + 2, oy)], per=6))
-        out.append([(ox + 2 + 17 * s + 17 * s * math.cos(math.pi + 2 * math.pi * i / 20), oy - 18 * s + 18 * s * math.sin(math.pi + 2 * math.pi * i / 20)) for i in range(21)])
-        # l
-        lx = ox + 50 * s
-        out.append(line_pts([(lx, oy - 70 * s), (lx + 3, oy + 2)], per=6))
-        # a
-        ax = lx + 22 * s
+        out = [line_pts([(ox, oy - 66 * s), (ox + 3, oy)], per=6),
+               [(ox + 2 + 17 * s + 17 * s * math.cos(math.pi + 2 * math.pi * i / 20), oy - 18 * s + 18 * s * math.sin(math.pi + 2 * math.pi * i / 20)) for i in range(21)]]
+        lx = ox + 52 * s
+        out.append(line_pts([(lx, oy - 72 * s), (lx + 4, oy + 3)], per=6))
+        ax = lx + 24 * s
         out.append([(ax + 17 * s + 17 * s * math.cos(-0.3 + 2 * math.pi * i / 20), oy - 18 * s + 19 * s * math.sin(-0.3 + 2 * math.pi * i / 20)) for i in range(21)])
-        out.append(line_pts([(ax + 35 * s, oy - 40 * s), (ax + 36 * s, oy + 3)], per=5))
+        out.append(line_pts([(ax + 35 * s, oy - 40 * s), (ax + 37 * s, oy + 4)], per=5))
         return out
+
     def tilt(pts, ox, oy, deg):
         a = math.radians(deg)
         return [(ox + (x - ox) * math.cos(a) - (y - oy) * math.sin(a), oy + (x - ox) * math.sin(a) + (y - oy) * math.cos(a)) for x, y in pts]
-    for (ox, oy, sc, deg) in ((640, 258, 1.0, -6), (796, 282, 1.12, 5)):
-        strokes = word(ox, oy, sc)
-        for i, p in enumerate(strokes):
-            jitter = rnd.uniform(-5, 5)
-            p = [(x, y + jitter) for x, y in tilt(p, ox + 50, oy, deg + rnd.uniform(-4, 4))]
-            g.append(stroke(wobbly(p, 2.2, closed=False), w=11))
+    for (ox, oy, sc, deg) in ((648, 256, 0.95, -8), (800, 284, 1.15, 6)):
+        for p in word(ox, oy, sc):
+            j = rnd.uniform(-6, 6)
+            p = [(x, y + j) for x, y in tilt(p, ox + 50, oy, deg + rnd.uniform(-5, 5))]
+            g.append(stroke(wobbly(p, 2.4, closed=False), w=11))
     return g
 
 
@@ -207,14 +225,15 @@ def svg(body, size=1024, view="0 0 1024 1024", extra_defs=""):
             f'<defs>{FILTERS}{extra_defs}</defs>{body}</svg>')
 
 
+
 rnd.seed(7)
 defs, fish_g = fish()
 speech = bubbles_and_speech()
 (OUT / "logo.svg").write_text(svg("".join(fish_g + speech), extra_defs=defs))
 
-# App icon: the drawing on a sheet of paper (macOS squircle), fish a bit smaller.
-icon = ('<rect x="100" y="100" width="824" height="824" rx="185" fill="#FBF5E8"/>'
-        '<rect x="100" y="100" width="824" height="824" rx="185" fill="#FBF5E8" filter="url(#paper)"/>'
+# App icon: the drawing on a sheet of paper (macOS squircle).
+icon = ('<rect x="100" y="100" width="824" height="824" rx="185" fill="#F7F2E7"/>'
+        '<rect x="100" y="100" width="824" height="824" rx="185" fill="#F7F2E7" filter="url(#paper)"/>'
         '<rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#000" stroke-opacity="0.08" stroke-width="2"/>'
         '<g transform="translate(512 518) scale(0.8) translate(-528 -478)">' + "".join(fish_g + speech) + '</g>')
 (OUT / "icon.svg").write_text(svg(icon, extra_defs=defs))
