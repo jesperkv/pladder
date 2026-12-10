@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The always-there Liquid Glass pill at the bottom of the screen.
+/// The glass pill at the bottom of the screen: invisible until you dictate.
 final class PillController {
     private let panel: NSPanel
     private let dictator: Dictator
@@ -41,12 +41,10 @@ final class PillController {
     }
 
     private func poll() {
-        if case .idle = dictator.phase { place() }
-        // Hover zone: the pill's resting area, a little generous.
-        let f = panel.frame
-        let zone = NSRect(x: f.midX - 70, y: f.minY, width: 140, height: 40)
-        let inside = zone.contains(NSEvent.mouseLocation)
-        if inside != hover.on { withAnimation(Motion.spring) { hover.on = inside } }
+        let idle: Bool = { if case .idle = dictator.phase { return true }; return false }()
+        if idle { place() }  // follow the screen you're working on, while hidden
+        // Hidden pill must never catch clicks meant for the app underneath.
+        if panel.ignoresMouseEvents != idle { panel.ignoresMouseEvents = idle }
     }
 }
 
@@ -78,10 +76,16 @@ struct PillView: View {
                 }
             }
             .padding(.bottom, 12)
+            // Not dictating → not there. Grows up out of the screen edge when you start.
+            .opacity(isIdle ? 0 : 1)
+            .scaleEffect(isIdle ? 0.6 : 1, anchor: .bottom)
+            .animation(Motion.spring, value: isIdle)
         }
         .frame(width: PillController.size.width, height: PillController.size.height)
         .environment(\.colorScheme, .dark)  // white ink on smoked glass, on any wallpaper
     }
+
+    private var isIdle: Bool { if case .idle = dictator.phase { return true }; return false }
 
     @ViewBuilder private var pill: some View {
         ZStack { Color.clear; content }  // Color.clear: an empty view would draw no glass at all

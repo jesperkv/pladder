@@ -30,7 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Pladder")
+        // The talking fish, as a template image so it follows the menu bar's light/dark tint.
+        let fish = Bundle.main.image(forResource: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "Pladder")
+        fish?.isTemplate = true
+        fish?.accessibilityDescription = "Pladder"
+        statusItem.button?.image = fish
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu

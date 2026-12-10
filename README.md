@@ -1,4 +1,6 @@
-# Pladder
+<p align="center"><img src="docs/icon.png" width="160" alt="Pladder: a crayon fish saying bla bla"></p>
+
+<h1 align="center">Pladder</h1>
 
 **Free, fully local dictation for macOS, in Danish and English.** Hold a key, talk, let go: your words are typed where your cursor is. Nothing leaves your Mac. There's no account, no subscription, no cloud and no LLM.
 
@@ -96,6 +98,10 @@ defaults delete local.pladder.app
 ```
 
 Also remove Pladder from System Settings → Privacy & Security → Accessibility.
+
+## Logo
+
+The talking crayon fish is drawn in code: `app/logo/make_logo.py` writes the SVGs and `app/logo/render.sh` rasterises them with headless Chrome.
 
 ## License
 

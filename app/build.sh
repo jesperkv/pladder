@@ -7,6 +7,7 @@ BIN="$APP/Contents/MacOS"
 mkdir -p "$BIN" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp MenuBarIcon.png MenuBarIcon@2x.png "$APP/Contents/Resources/"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos26.0 Sources/*.swift -o "$BIN/Pladder"
 # A stable local signing identity keeps macOS permissions (microphone, accessibility) across rebuilds;
 # ad-hoc signing changes identity on every build and macOS would ask again.
