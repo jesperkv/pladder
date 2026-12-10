@@ -110,14 +110,43 @@ def speech_seconds(pcm):
     return float((rms > 0.016).sum()) * 0.03
 
 
+def _norm(w):
+    return re.sub(r"[^\w]", "", w.lower())
+
+
 def collapse_repeats(text):
-    """'Hello. Hello. Hello.' -> 'Hello.' (Whisper loops on near-silence)."""
-    parts = re.split(r"(?<=[.!?])\s+", text.strip())
-    out = []
-    for p in parts:
-        if not out or p.lower() != out[-1].lower():
-            out.append(p)
-    return " ".join(out)
+    """Undo Whisper's repetition loops: 'den virker godt som den virker godt som den vi' -> 'den virker godt som'.
+    A phrase of 3+ words repeated back to back, or of 1-2 words repeated 3+ times, is kept once;
+    a cut-off start of the same phrase trailing after it is dropped too."""
+    words = text.split()
+    changed = True
+    while changed:
+        changed = False
+        n = len(words)
+        norm = [_norm(w) for w in words]
+        for k in range(min(30, n // 2), 0, -1):
+            for i in range(0, n - 2 * k + 1):
+                phrase = norm[i:i + k]
+                if norm[i + k:i + 2 * k] != phrase:
+                    continue
+                if k < 3 and norm[i + 2 * k:i + 3 * k] != phrase:
+                    continue  # "bla bla", "very very": fine
+                j = i + k
+                while norm[j:j + k] == phrase:
+                    j += k
+                # trailing fragment of the same phrase (the loop got cut off mid-way)
+                m = 0
+                while j + m < n and m < k and (norm[j + m] == phrase[m] or
+                                               (j + m == n - 1 and norm[j + m] and phrase[m].startswith(norm[j + m]))):
+                    m += 1
+                if j + m == n:
+                    j = n
+                words = words[:i + k] + words[j:]
+                changed = True
+                break
+            if changed:
+                break
+    return " ".join(words)
 
 
 def looks_like_prompt_echo(text, prompt):
@@ -140,8 +169,11 @@ def transcribe(pcm: np.ndarray, engine: str):
     words = d.get("words", [])
     prompt = ("Ordliste: " + ", ".join(words) + ".") if words else None
     mw = whisper()
+    # Nobody says more than ~6 tokens a second; cap the output so a repetition loop can't run on
+    # (it also stops a loop from costing seconds of decoding).
+    budget = max(24, int(len(pcm) / SR * 10) + 12)
     kw = dict(path_or_hf_repo=WHISPER_REPO, initial_prompt=prompt, condition_on_previous_text=False,
-              temperature=(0.0, 0.2, 0.4))
+              temperature=(0.0, 0.2, 0.4), sample_len=budget)
     r = mw.transcribe(audio, **kw)
     if r.get("language") not in ("da", "en"):  # mixed Danish/English: never Norwegian/Swedish/...
         r = mw.transcribe(audio, language="da", **kw)
