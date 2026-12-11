@@ -26,7 +26,7 @@ Pladder ("chatter" in Danish) is a Wispr Flow–style dictation app built on Whi
 - **Your words.** A personal dictionary biases recognition toward names and jargon, and fixed replacements correct anything it still gets wrong.
 - **History and stats.** See every dictation, words per minute and time saved versus typing.
 - **Two engines:**
-  - **Præcis** (default): Whisper large-v3-turbo, best accuracy.
+  - **Præcis** (default): Whisper large-v3 (4-bit) when installed (`./install.sh --translate`), else large-v3-turbo.
   - **Hurtig** (optional): svale-600M, a Danish Parakeet model that is roughly 10× faster but less accurate on English words.
 
 ![Dictionary](docs/dictionary.png)
@@ -81,7 +81,8 @@ Measured on an M1 Pro on 11 mixed Danish/English sentences from one speaker. It'
 
 | Engine | Word error rate | Time per sentence |
 | --- | --- | --- |
-| Whisper large-v3-turbo + word list (Præcis), single pass | 12.5–14.6% | ~0.9 s (0.6–1 s after release with live chunking) |
+| Whisper large-v3 4-bit + word list (Præcis), single pass | 11.8% | ~1.3 s |
+| Whisper large-v3-turbo + word list, single pass | 12.5–14.6% | ~0.9 s (0.6–1 s after release with live chunking) |
 | Whisper large-v3-turbo, no word list | 16% | ~1.5–2 s |
 | svale-600M (Hurtig) | ~25% | ~0.2 s |
 | whisper.cpp large-v3-turbo, Metal | 13.9% | ~2.5 s |

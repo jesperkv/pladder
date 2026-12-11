@@ -62,7 +62,7 @@ enum Engine: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { self == .precise ? L("Præcis") : L("Hurtig") }
     var detail: String {
-        self == .precise ? L("Whisper turbo · dansk + engelsk · ca. 1 sek.") : L("Svale · dansk · ca. 0,2 sek. · færre tegn")
+        self == .precise ? L("Whisper large-v3 · dansk + engelsk · ca. 1,5 sek.") : L("Svale · dansk · ca. 0,2 sek. · færre tegn")
     }
 }
 

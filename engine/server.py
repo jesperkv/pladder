@@ -6,7 +6,7 @@ POST /transcribe?engine=precise|fast&task=transcribe|translate&commands=0|1
   -> {"text", "raw", "language", "ms", "command"}   command: null | "undo"
 GET  /health -> {"ok": true, "engines": [...], "translate": bool}
 
-precise   = Whisper large-v3-turbo (MLX): one encoder pass, language picked between da/en,
+precise   = Whisper large-v3 4-bit (MLX) when installed, else large-v3-turbo: one encoder pass, language picked between da/en,
             prompt = personal word list + the text before your cursor
 fast      = svale-600M (Danish Parakeet, MLX), greedy, rule-based clean-up
 translate = Whisper large-v3 4-bit (turbo was never trained to translate): speak Danish, get English
@@ -29,8 +29,10 @@ HERE = Path(__file__).parent
 PORT = int(os.environ.get("PLADDER_PORT", "47811"))
 SUPPORT = Path.home() / "Library/Application Support/Pladder"
 DICT_PATH = SUPPORT / "dictionary.json"
-WHISPER_REPO = "mlx-community/whisper-large-v3-turbo"
+TURBO_REPO = "mlx-community/whisper-large-v3-turbo"
 TRANSLATE_REPO = "mlx-community/whisper-large-v3-4bit"
+# Full large-v3 has 32 decoder layers to turbo's 4: fewer misheard Danish words (11.8% vs 13.9% WER on
+# our clips) for ~0.5 s more per phrase. PLADDER_WHISPER=<repo> overrides.
 SVALE_PATH = HERE / "models/svale-mlx"
 SR = 16000
 PAD = np.zeros(SR // 2, np.float32)  # trailing silence: stops the last word being clipped
@@ -93,8 +95,14 @@ def _load_whisper(key, repo):
     return _models[key]
 
 
+def whisper_repo():
+    if os.environ.get("PLADDER_WHISPER"):
+        return os.environ["PLADDER_WHISPER"]
+    return TRANSLATE_REPO if translate_available() else TURBO_REPO
+
+
 def whisper():
-    return _load_whisper("whisper", WHISPER_REPO)
+    return _load_whisper(whisper_repo(), whisper_repo())
 
 
 def translate_available():
@@ -319,7 +327,7 @@ def transcribe(pcm: np.ndarray, engine: str, task="transcribe", context="", comm
         if task == "translate":
             if not translate_available():
                 raise FileNotFoundError("Oversættelse er ikke installeret: kør ./install.sh --translate")
-            model = _load_whisper("translate", TRANSLATE_REPO)
+            model = _load_whisper(TRANSLATE_REPO, TRANSLATE_REPO)  # shared with Præcis when that uses it
         else:
             model = whisper()
         if len(audio) <= 30 * SR:
@@ -334,7 +342,7 @@ def transcribe(pcm: np.ndarray, engine: str, task="transcribe", context="", comm
                     raw, lang = raw2, lang2
         else:  # longer than one Whisper window: the library's segment loop
             import mlx_whisper
-            r = mlx_whisper.transcribe(audio, path_or_hf_repo=WHISPER_REPO if task == "transcribe" else TRANSLATE_REPO,
+            r = mlx_whisper.transcribe(audio, path_or_hf_repo=whisper_repo() if task == "transcribe" else TRANSLATE_REPO,
                                        initial_prompt=prompt, condition_on_previous_text=False, task=task,
                                        temperature=(0.0, 0.2, 0.4), language="da")
             raw, lang = r["text"].strip(), r.get("language")
