@@ -170,7 +170,9 @@ final class Dictator: ObservableObject {
                 let out = try await session.finish(translate: wantsEnglish)
                 await MainActor.run {
                     self.translate = false
-                    self.deliver(out, field: field, seconds: seconds, releasedAt: releasedAt, app: app,
+                    // You may have ⌘Tab'ed while talking: the text goes to the app in front now.
+                    let here = NSWorkspace.shared.frontmostApplication?.localizedName ?? app
+                    self.deliver(out, field: field, seconds: seconds, releasedAt: releasedAt, app: here,
                                  chunks: session.chunksSent)
                 }
             } catch {

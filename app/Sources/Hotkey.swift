@@ -3,7 +3,8 @@ import AppKit
 /// Push-to-talk on a single modifier key (right ⌥ or Fn).
 /// - hold: talk while held, release to type it out
 /// - double-tap: hands-free; tap once more to finish
-/// - pressing any other key while holding cancels (so ⌥2 for "@" still works)
+/// - pressing any other key right after the hotkey cancels (so ⌥2 for "@" and Fn shortcuts still work);
+///   once you are clearly talking, other keys pass through, so you can ⌘Tab to another app mid-sentence
 /// - holding ⇧ as well (before or during) means "write it in English"
 /// Global key monitoring needs Accessibility access, the same permission pasting needs.
 final class Hotkey {
@@ -16,6 +17,9 @@ final class Hotkey {
     private var monitors: [Any] = []
     private var down = false
     private var downAt = Date()
+    /// A chord is a shortcut only if the second key comes this soon after the hotkey.
+    private let chordWindow: TimeInterval = 0.4
+    private var inChordWindow: Bool { Date().timeIntervalSince(downAt) < chordWindow }
 
     private var keyCode: UInt16 { Store.shared.hotkey == .fn ? 63 : 61 }  // kVK_Function / kVK_RightOption
     private var flag: NSEvent.ModifierFlags { Store.shared.hotkey == .fn ? .function : .option }
@@ -50,7 +54,7 @@ final class Hotkey {
         } else if down {
             let rest = e.modifierFlags.intersection(others).subtracting(flag)
             if rest == .shift { onShift?() }  // ⇧ while talking: English
-            else if !rest.isEmpty && !rest.isSubset(of: .shift) {
+            else if !rest.isEmpty && !rest.isSubset(of: .shift) && inChordWindow {
                 down = false
                 onChord?()  // e.g. ⌘ pressed while holding: it's a shortcut
             }
@@ -59,7 +63,7 @@ final class Hotkey {
 
     private func keyDown(_ e: NSEvent) {
         if e.keyCode == 53 { onEscape?(); return }  // Esc
-        if down {
+        if down && inChordWindow {
             down = false
             onChord?()  // ⌥ + a letter = special character, not dictation
         }
